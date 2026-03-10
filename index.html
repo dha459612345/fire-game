@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>消防小英雄：專業標準版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --app-height: 100%;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0f172a;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        #game-wrapper {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+        }
+
+        .shake-heavy {
+            animation: shake-heavy 0.4s cubic-bezier(.36,.07,.19,.97) both;
+        }
+
+        @keyframes shake-heavy {
+            10%, 90% { transform: translate3d(-2px, 0, 0); }
+            20%, 80% { transform: translate3d(4px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-8px, 0, 0); }
+            40%, 60% { transform: translate3d(8px, 0, 0); }
+        }
+
+        .master-medal {
+            animation: medal-pop 1s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        @keyframes medal-pop {
+            0% { transform: scale(0) rotate(-45deg); opacity: 0; }
+            70% { transform: scale(1.2) rotate(10deg); opacity: 1; }
+            100% { transform: scale(1) rotate(0); opacity: 1; }
+        }
+
+        #fx-canvas {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 150;
+        }
+
+        .hint-active {
+            color: #fbbf24 !important;
+            font-weight: bold;
+            animation: fadeIn 0.5s ease-in;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(5px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .option-btn {
+            padding: 0.85rem 1rem;
+            font-size: 1.05rem;
+            line-height: 1.3;
+            transition: all 0.2s;
+            width: 100%;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="game-wrapper">
+        <canvas id="fx-canvas"></canvas>
+
+        <div class="bg-slate-900 text-white p-4 flex flex-col items-center z-50 border-b border-orange-500/30">
+            <div class="text-xs text-orange-400 font-bold mb-1" id="lv-indicator">READY</div>
+            <div class="text-xl font-black text-white text-center" id="quest-title">消防安全挑戰</div>
+        </div>
+
+        <div id="stage" class="flex-grow relative overflow-hidden bg-slate-800 flex flex-col items-center justify-center p-2">
+            <div class="absolute top-2 right-2 z-40">
+                <div class="font-mono bg-red-900/80 text-white px-3 py-1 rounded-full text-xs border border-red-500" id="timer-box">
+                    ⏱️ <span id="timer">0</span>s
+                </div>
+            </div>
+
+            <div id="cover" class="absolute inset-0 bg-slate-900 flex flex-col items-center justify-center z-[100] text-center p-6">
+                <div class="text-7xl mb-6">👩‍🚒</div>
+                <h1 class="text-4xl font-black text-white mb-2">消防小英雄</h1>
+                <p class="text-slate-400 mb-8 text-sm">專業知識挑戰：共 15 題隨機測驗</p>
+                <button onclick="startGame()" class="bg-orange-600 text-white text-2xl font-bold py-4 px-12 rounded-full shadow-2xl active:scale-95 transition-transform">
+                    開始測驗
+                </button>
+            </div>
+
+            <div id="content" class="w-full flex flex-col items-center justify-center space-y-2"></div>
+        </div>
+
+        <div id="tip-box" class="bg-slate-900 text-slate-300 p-3 text-sm text-center border-t border-slate-700 min-h-[90px] flex items-center justify-center italic px-6 leading-snug">
+            請根據正確消防避難原則進行操作...
+        </div>
+
+        <div id="overlay" class="hidden absolute inset-0 bg-black/95 flex flex-col items-center justify-center z-[200] p-6 text-center">
+            <div id="overlay-icon" class="text-7xl mb-4"></div>
+            <h2 id="overlay-title" class="text-3xl font-bold text-white mb-4"></h2>
+            <p id="overlay-desc" class="text-slate-300 mb-10 text-lg leading-relaxed"></p>
+            <button id="retry-btn" class="bg-white text-black font-bold py-4 px-10 rounded-full text-lg shadow-lg active:scale-95">
+                繼續
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('fx-canvas');
+        const ctx = canvas.getContext('2d');
+        let particles = [];
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // 恢復正常專業術語題目
+        const rawLevels = [
+            { type: "dial", title: "火災發生時的緊急通報？", tip: "請撥打正確的報案專線", hint: "💡 提示：台灣法定的火警及救護專線。", time: 15 },
+            { type: "multi", title: "室內疑似發生瓦斯漏氣？", tip: "環境處置首要步驟為何？", hint: "💡 提示：嚴禁任何電氣火花，並保持環境空氣流通。", time: 12, options: [
+                {t:"開啟排油煙機排除瓦斯",f:"電氣開關之微小火花極易引發氣爆！"},
+                {t:"開燈尋找洩漏來源",f:"開啟電源瞬間產生之火花將引發強烈氣爆！"},
+                {t:"輕緩開啟門窗通風",p:true},
+                {t:"立即撥打手機報案",f:"手機電子零件產生的微弱火花仍有氣爆風險，應至戶外撥打！"},
+                {t:"開啟電風扇加強對流",f:"馬達運轉瞬間之電氣火花極度危險！"}
+            ]},
+            { type: "multi", title: "發生電氣火災（C類）？", tip: "初期滅火之正確處置？", hint: "💡 提示：絕對不可使用導電體進行滅火。", time: 12, options: [
+                {t:"直接以大量水滅火",f:"水具導電性，將造成人員遭受嚴重電擊！"},
+                {t:"優先切換電源總開關",p:true},
+                {t:"使用濕毛巾覆蓋",f:"水分極易導電，有電擊與傳導危險！"},
+                {t:"使用乾粉滅火器",p:true},
+                {t:"用嘴吹熄或手拍",f:"電氣持續加熱，此舉無效且會造成嚴重燒傷！"}
+            ]},
+            { type: "multi", title: "高層建築失火之避難原則？", tip: "身處高樓層時應如何逃生？", hint: "💡 提示：遠離垂直煙囪效應發生的空間。", time: 12, options: [
+                {t:"搭乘電梯快速下樓",f:"火災將導致停電受困，且電梯井具嚴重煙囪效應！"},
+                {t:"循安全梯向下逃生",p:true},
+                {t:"往頂樓平台避難",f:"煙熱隨樓梯上升，若無特別設計之避難層，頂樓將無處可逃！"},
+                {t:"破窗跳樓尋求生機",f:"高處墜落之致死率遠高於火災初期逃生！"},
+                {t:"躲避於樓梯間內",f:"樓梯間為煙熱上升通道，不可逗留。"}
+            ]},
+            { type: "multi", title: "廚房油鍋起火（K類）？", tip: "火勢過猛時之正確處置？", hint: "💡 提示：水與油接觸會產生蒸氣爆炸。", time: 12, options: [
+                {t:"灌水降溫滅火",f:"油水接觸會產生劇烈蒸氣爆炸，火勢將瞬間噴濺！"},
+                {t:"平推鍋蓋覆蓋滅火",p:true},
+                {t:"立即關閉瓦斯爐心",p:true},
+                {t:"使用冷排風扇散熱",f:"大量供氧將導致閃燃危險！"},
+                {t:"使用大塊濕抹布覆蓋",p:true}
+            ]},
+            { type: "multi", title: "受困火場無法向外逃生？", tip: "目前門外已佈滿濃煙...", hint: "💡 提示：阻絕煙熱並維持求救信號。", time: 12, options: [
+                {t:"開門大聲呼救",f:"開門瞬間濃煙進入室內將導致人員窒息！"},
+                {t:"用毛巾或衣物塞住門縫",p:true},
+                {t:"躲藏於衣櫥深處",f:"搜救人員難以尋獲，且極易因缺氧窒息死亡！"},
+                {t:"躲至浴室放水避難",f:"浴室門多為塑膠材質不耐高溫，且通風口將吸入毒煙！"},
+                {t:"待在有對外窗之空間",p:true}
+            ]},
+            { type: "multi", title: "進入陌生的公共場所時？", tip: "為了確保安全應優先採取？", hint: "💡 提示：預留逃生餘裕。", time: 10, options: [
+                {t:"確認逃生避難圖與出口",p:true},
+                {t:"先行購買餐點或票券",f:"應優先確認環境安全性。"},
+                {t:"確認避難指示燈位置",p:true},
+                {t:"尋找連線Wi-Fi",f:"電子通訊於火災初期對避難無直接助益。"},
+                {t:"確認洗手間位置",f:"逃生通道之掌握更為關鍵。"}
+            ]},
+            { type: "multi", title: "預防積污導電現象？", tip: "關於插座維護之正確觀念？", hint: "💡 提示：灰塵與水分結合會形成電流通路。", time: 10, options: [
+                {t:"灰塵不影響電氣安全",f:"長期累積灰塵受潮會導致電阻降低而起火！"},
+                {t:"定期拔除插頭清理灰塵",p:true},
+                {t:"直接使用濕布擦拭",f:"活線作業使用濕布具觸電危險！"},
+                {t:"灰塵具備絕緣效果",f:"完全錯誤，那是引起導火現象的主因！"}
+            ]},
+            { type: "multi", title: "發現火災初期之應變？", tip: "目擊火災發生的第一步？", hint: "💡 提示：通知周遭人員為首要目標。", time: 12, options: [
+                {t:"高聲呼喊「火燒了」",p:true},
+                {t:"優先自行滅火",f:"若無專業訓練，應先示警並確認逃生環境！"},
+                {t:"搶救貴重財物",f:"生命優先於財產，切勿逗留火場！"},
+                {t:"啟動火警警報裝置",p:true},
+                {t:"私自逃離不報警",f:"未示警將導致其他鄰居喪失逃生黃金時間！"}
+            ]},
+            { type: "multi", title: "開門逃生前之安全檢測？", tip: "判斷門外是否有火煙？", hint: "💡 提示：利用皮膚對熱的敏感度。", time: 12, options: [
+                {t:"使用手背觸摸門把溫度",p:true},
+                {t:"直接推門觀察",f:"若門外正處於閃燃前兆，推門將導致閃燃爆發！"},
+                {t:"撞擊門片確認硬度",f:"破壞結構將縮短阻火時間！"},
+                {t:"觀察門縫是否有煙竄入",p:true},
+                {t:"靠近門縫嗅聞",f:"吸入少量濃煙即可能導致瞬間暈眩！"}
+            ]},
+            { type: "seq", title: "人體衣物著火應變程序？", seq: ["停", "倒", "滾"], icon: "🔥", time: 15, hint: "💡 提示：預防風扇效應導致火勢擴大。" },
+            { type: "seq", title: "滅火器標準操作程序（SOP）", seq: ["拉", "瞄", "壓", "掃"], icon: "🧯", time: 15, hint: "💡 提示：請依照口訣順序執行操作。" },
+            { type: "multi", title: "建築物防火門之管理？", tip: "平時應維持何種狀態？", hint: "💡 提示：防火區劃之關鍵防線。", time: 10, options: [
+                {t:"隨時保持常閉狀態",p:true},
+                {t:"使用物體頂開維持通風",f:"火災時濃煙將經由安全梯垂直竄升，造成逃生失效！"},
+                {t:"視當天心情決定",f:"防災應具備一致性規範，不可怠忽職守！"},
+                {t:"拆除或上鎖以利進出",f:"拆除喪失區劃功能，上鎖則阻礙逃生路徑！"}
+            ]},
+            { type: "multi", title: "火場濃煙中之行動策略？", tip: "空氣品質極差時應如何移動？", hint: "💡 提示：利用殘餘新鮮空氣層。", time: 12, options: [
+                {t:"採低姿勢爬行逃生",p:true},
+                {t:"維持立姿快速跑離",f:"濃煙分層於上方，高處具劇毒與高溫危險！"},
+                {t:"憋氣衝過煙區",f:"激烈動作將加速氧氣消耗，易造成瞬間昏迷！"},
+                {t:"以濕毛巾摀鼻採取低姿勢",p:true},
+                {t:"僅配戴外科口罩逃生",f:"口罩無法過濾火場中的一氧化碳等劇毒氣體！"}
+            ]},
+            { type: "multi", title: "火災分類與滅火相容性？", tip: "何種火災「絕對嚴禁」以水滅火？", hint: "💡 提示：電氣與化學油類特性。", time: 12, options: [
+                {t:"C類（電氣）火災",f:"水具導電性，對人員與設備極度危險！"},
+                {t:"K類（油鍋）火災",f:"水將造成蒸氣爆炸，擴大受災範圍！"},
+                {t:"A類（普通）火災",p:true},
+                {t:"林木草叢火災",p:true}
+            ]}
+        ];
+
+        let gameLevels = [];
+        let currentIdx = 0;
+        let timeLeft = 0;
+        let timer = null;
+        let hintTimer = null;
+        let userInput = [];
+
+        function startGame() {
+            const first = rawLevels[0];
+            const others = rawLevels.slice(1).sort(() => Math.random() - 0.5);
+            gameLevels = [first, ...others];
+            
+            document.getElementById('cover').style.display = 'none';
+            loadLevel(0);
+            animateFX();
+        }
+
+        function loadLevel(idx) {
+            clearInterval(timer);
+            clearTimeout(hintTimer);
+            currentIdx = idx;
+            const lv = gameLevels[idx];
+            userInput = [];
+            
+            document.getElementById('lv-indicator').innerText = `PROGRESS ${idx + 1} / ${gameLevels.length}`;
+            document.getElementById('quest-title').innerText = lv.title;
+            document.getElementById('tip-box').innerText = "進行專業判斷與操作...";
+            document.getElementById('tip-box').classList.remove('hint-active');
+            document.getElementById('overlay').classList.add('hidden');
+            
+            const content = document.getElementById('content');
+            content.innerHTML = '';
+            
+            timeLeft = lv.time;
+            startTimer();
+
+            hintTimer = setTimeout(() => {
+                const tb = document.getElementById('tip-box');
+                tb.innerText = lv.hint || "請慎選正確處置方案！";
+                tb.classList.add('hint-active');
+            }, 5000);
+
+            if (lv.type === "dial") {
+                content.innerHTML = `<div class="text-yellow-400 text-6xl mb-4 font-mono h-16 flex items-center" id="dial-screen"></div><div class="grid grid-cols-3 gap-3 w-full max-w-[280px]">${[1,2,3,4,5,6,7,8,9,0].map(n => `<button onclick="doDial('${n}')" class="bg-slate-700 text-white text-3xl p-5 rounded-2xl border-b-4 border-slate-900 active:bg-slate-600">${n}</button>`).join('')}</div>`;
+            } else if (lv.type === "multi") {
+                const sortedOpts = [...lv.options].sort(() => Math.random() - 0.5);
+                content.innerHTML = `<div class="flex flex-col gap-3 w-full max-w-[340px]">${sortedOpts.map(o => `<button onclick="${o.p ? 'pass()' : `fail('${o.f}')`}" class="option-btn bg-slate-700 rounded-2xl text-white font-bold border-b-4 border-slate-900 py-4 px-4 active:translate-y-1 active:border-b-0">${o.t}</button>`).join('')}</div>`;
+            } else if (lv.type === "seq") {
+                const extra = lv.seq.length === 3 ? ['跑','跳'] : ['踢'];
+                const buttons = [...lv.seq, ...extra].sort(() => Math.random() - 0.5);
+                content.innerHTML = `<div class="text-7xl mb-6">${lv.icon}</div><div class="flex flex-wrap justify-center gap-4 w-full max-w-[320px]">${buttons.map(s => `<button id="b-${s}" onclick="doStep('${s}')" class="bg-slate-700 p-6 rounded-3xl text-white font-black text-2xl min-w-[85px] border-b-4 border-slate-900 active:border-b-0">${s}</button>`).join('')}</div>`;
+            }
+        }
+
+        function startTimer() {
+            document.getElementById('timer').innerText = timeLeft;
+            timer = setInterval(() => {
+                timeLeft--;
+                document.getElementById('timer').innerText = timeLeft;
+                if (timeLeft <= 0) {
+                    clearInterval(timer);
+                    fail("應變遲緩將導致生命財產遭受重大威脅！");
+                }
+            }, 1000);
+        }
+
+        function doDial(n) {
+            const screen = document.getElementById('dial-screen');
+            userInput.push(n);
+            screen.innerText = userInput.join('');
+            if (userInput.length === 3) {
+                if (userInput.join('') === "119") pass();
+                else {
+                    userInput = [];
+                    screen.innerText = "ERROR";
+                    setTimeout(() => { if(userInput.length === 0) screen.innerText = ""; }, 800);
+                }
+            }
+        }
+
+        function doStep(s) {
+            const lv = gameLevels[currentIdx];
+            if (s === lv.seq[userInput.length]) {
+                userInput.push(s);
+                const btn = document.getElementById(`b-${s}`);
+                btn.className = "bg-green-500 p-6 rounded-3xl text-white font-black text-2xl min-w-[85px] pointer-events-none scale-95 shadow-inner";
+                if (userInput.length === lv.seq.length) pass();
+            } else {
+                fail("程序錯誤！錯誤的操作順序將導致應變失敗。");
+            }
+        }
+
+        function pass() {
+            clearInterval(timer);
+            clearTimeout(hintTimer);
+            createConfetti();
+
+            const overlay = document.getElementById('overlay');
+            const icon = document.getElementById('overlay-icon');
+            const title = document.getElementById('overlay-title');
+            const desc = document.getElementById('overlay-desc');
+            const btn = document.getElementById('retry-btn');
+
+            overlay.classList.remove('hidden');
+            
+            if (currentIdx < gameLevels.length - 1) {
+                icon.innerText = "🛡️";
+                title.innerText = "正確應變！";
+                title.className = "text-4xl font-bold text-green-400 mb-4";
+                desc.innerText = "你的防災意識非常專業，請繼續保持。";
+                btn.innerText = "下一關卡";
+                btn.onclick = () => loadLevel(currentIdx + 1);
+            } else {
+                icon.innerHTML = `<div class="master-medal text-9xl">🏅</div>`;
+                title.innerText = "消防安全大師";
+                title.className = "text-4xl font-black text-yellow-400 mb-4";
+                desc.innerHTML = `<span class="text-xl text-white block mb-2">成功通過 15 項專業測試</span>恭喜你具備完整的消防救災應變能力！`;
+                btn.innerText = "再次挑戰（隨機排序）";
+                btn.className = "bg-yellow-500 text-black font-bold py-4 px-12 rounded-full text-xl shadow-[0_0_30px_rgba(234,179,8,0.6)]";
+                btn.onclick = () => location.reload();
+                
+                const endInterval = setInterval(createConfetti, 400);
+                setTimeout(() => clearInterval(endInterval), 4000);
+            }
+        }
+
+        function fail(reason) {
+            clearInterval(timer);
+            clearTimeout(hintTimer);
+            createExplosion();
+
+            const overlay = document.getElementById('overlay');
+            const icon = document.getElementById('overlay-icon');
+            const title = document.getElementById('overlay-title');
+            const desc = document.getElementById('overlay-desc');
+            const btn = document.getElementById('retry-btn');
+
+            overlay.classList.remove('hidden');
+            icon.innerText = "🚨";
+            title.innerText = "應變失誤";
+            title.className = "text-4xl font-bold text-red-500 mb-4";
+            desc.innerText = reason;
+            btn.innerText = "重新分析此關卡";
+            btn.onclick = () => loadLevel(currentIdx);
+            
+            document.getElementById('game-wrapper').classList.add('shake-heavy');
+            setTimeout(() => document.getElementById('game-wrapper').classList.remove('shake-heavy'), 500);
+        }
+
+        function animateFX() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            particles.forEach((p, i) => {
+                p.x += p.vx; p.y += p.vy; p.life -= p.decay;
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                } else {
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+                    ctx.fillStyle = p.color + (Math.floor(p.life * 255)).toString(16).padStart(2, '0');
+                    ctx.fill();
+                }
+            });
+            requestAnimationFrame(animateFX);
+        }
+
+        function createExplosion() {
+            const centerX = window.innerWidth / 2;
+            const centerY = window.innerHeight / 2;
+            for (let i = 0; i < 40; i++) {
+                particles.push({ x: centerX, y: centerY, vx: (Math.random() - 0.5) * 40, vy: (Math.random() - 0.5) * 40, size: Math.random() * 60 + 20, life: 1.0, decay: 0.02 + Math.random() * 0.02, color: i % 2 === 0 ? '#ff3300' : '#ffcc00' });
+            }
+        }
+
+        function createConfetti() {
+            const centerX = window.innerWidth / 2;
+            const centerY = window.innerHeight / 2;
+            const colors = ['#FFD700', '#FF1493', '#00BFFF', '#32CD32', '#FF4500', '#FFFFFF'];
+            for (let i = 0; i < 80; i++) {
+                particles.push({ x: centerX, y: centerY, vx: (Math.random() - 0.5) * 25, vy: (Math.random() - 0.5) * 25 - 12, size: Math.random() * 10 + 4, life: 1.0, decay: 0.006 + Math.random() * 0.01, color: colors[Math.floor(Math.random() * colors.length)] });
+            }
+        }
+
+        window.dispatchEvent(new Event('resize'));
+    </script>
+</body>
+
+</html>
